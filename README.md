@@ -1,0 +1,84 @@
+# ponwrt-builder（独立构建仓库 · 本地待推送）
+
+> 状态：**仅本地落地，未建仓、未推送、未构建**。目录已 `git init` 并提交首个 commit（本地 `594bfe9`），无 remote。
+> 决策依据：`../README.md`、`../../上游更新与编译/` 相关文档；评估结论见 2026-12-20 会话（fork ahead 28 / behind 0，源码树与上游仅 3 类差异）。
+
+独立构建仓库：**只放定制件，不放 OpenWrt 源码**。源码在 Actions 里从 fork `hanley520/ponwrt` 按 `SOURCE` 固定 SHA 拉到 `openwrt/` 子目录，再用本仓库文件单向覆盖。这样上游随便更新、fork 随便 Sync，**本仓库永不产生同步冲突**。
+
+对照兄弟仓：`../zwrt-builder/`（双机型）、`../rtl9617c-builder/`（单机型）。本仓沿用 rtl9617c-builder 的单机型骨架。
+
+## 为什么拆（收益）
+
+1. **源码升级只改 `SOURCE` 一个 SHA**，不用 fetch→merge→push→触发 CI 那一套。
+2. **ccache key 绑源码 SHA + `run_id`**（修复当前 fork 的 `github.sha` 缺陷）：改 builder 文档/配置不会让缓存失效；同一源码 SHA 下改 config 还能增量写回。这直击 v1.6 编译从 89min 涨到 205min 的根因。
+3. Release 发在 builder 仓，用 `github.token`，不需要跨仓 PAT。
+4. fork `hanley520/ponwrt` 退为纯上游镜像，只 fast-forward，不再往里塞定制件，永不再 merge 冲突。
+
+## 文件清单（17 个）
+
+| 路径 | 作用 |
+|---|---|
+| `.github/workflows/release.yml` | 构建 workflow。① clone fork 到 `SOURCE` 固定 SHA 到 `openwrt/`；② 覆盖 configs/feeds/vendor NPU 包；③ apt 403 删微软源；④ ccache restore 绑源码 SHA、key 末尾 `run_id`；⑤ manifest 逐包校验（含 NPU 包）；⑥ 失败上传逐包日志；⑦ Release 发本仓 |
+| `configs/release.config` | 定制层（fork 现网基线）：WG/smartdns/xray/pbr/nlbwmon/node-exporter/sftp/npu 全包 + 只编 `fiberhome_hg5585f-ct`（关 14 个机型，含 #144 的 hg5385f-ct）+ 关三个 404 feed 源 |
+| `feeds.conf.default` | 与上游逐行一致的 7 条 feed；覆盖是为了不随 fork 漂移。**airoha_npu feed 行已删**，NPU 包改走 vendor |
+| `package/luci-app-airoha-npu/` | vendor 的 NPU 状态页，12 个文件（Makefile / LICENSE / README + status.js + 3 po + rpcd + init.d + uci-defaults + menu.d + acl.d），方案 A 落地 |
+| `SOURCE` | 源码 SHA：`a7907636fd1aeaca95bb87c8ad2e781eab799d9a`（fork HEAD = v1.6.1 基线，ahead 28 / behind 0）。可用 workflow 输入 `source_sha` 临时覆盖 |
+| `.gitattributes` | `* text=auto eol=lf` |
+
+## 与 fork 现网 workflow 的关键差异
+
+| 项 | 旧（`hanley520/ponwrt` release.yml） | 新（本 builder） |
+|---|---|---|
+| 源码 | checkout 自身仓库，随 merge/push 滚动 | clone fork 到 `SOURCE` 指定 SHA，再单向覆盖定制件 |
+| 触发 | `workflow_dispatch` | `workflow_dispatch`（新增 `source_sha` 输入） |
+| 目录 | 源码在根 | 源码在 `openwrt/` 子目录，所有 build 步骤加 `working-directory` |
+| NPU 包 | 靠 feed（曾因目录名≠包名被 defconfig 静默丢弃） | vendor 到 `package/`，无 feed 依赖 |
+| 包校验 | 无 | manifest 逐包校验 + NPU 包硬校验，缺包即止 |
+| ccache key | `ponwrt-ccache-${{ matrix.target }}-${{ github.sha }}` | `ponwrt-ccache-${{ matrix.target }}-${{ env.SOURCE_SHA }}-${{ github.run_id }}` |
+| Release | 旧仓 | builder 仓（`github.token`） |
+| SOURCE.txt | 无 | 每机型产出，release job 校验一致后合并 |
+
+## 建仓与推送（待执行；本次未做）
+
+1. 建 `hanley520/ponwrt-builder`（Public、非 fork、默认分支 `main`）。
+2. 本目录全部文件（含 `.github/` 隐藏目录）推到 `main`；`.gitattributes` 保证 LF 存储。
+3. Settings → Secrets and variables → Actions → 加 `PONWRT_APK_PRIVATE_KEY`，值 = 旧仓同名 Secret 全文（含 `-----BEGIN...END-----`）。**私钥绝不入库**。
+4. fork `hanley520/ponwrt` 保持纯上游镜像：升级只做 fast-forward，不再加定制 commit。
+
+出包（建仓推送后）：
+
+```sh
+TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | sed -n 's/^password=//p')
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+  https://api.github.com/repos/hanley520/ponwrt-builder/actions/workflows/release.yml/dispatches \
+  -d '{"ref":"main","inputs":{"tag":"v1.6.2","prerelease":"true"}}'
+```
+
+- `tag`：Release 标签，首个验证版建议 `v1.6.2`。
+- `source_sha`：可选；留空读 `SOURCE`，填了临时覆盖（40 位 SHA）。
+
+产物：`ponwrt-an7581.tar.zst`、`SOURCE.txt`、`sha256sums`，平铺在 Release 页（沿用 fork 现网 tar.zst 打包，与升级脚本兼容）。
+
+## 源码升级流程
+
+1. fork `hanley520/ponwrt` 仅作纯上游镜像：`git fetch upstream master` 后 fast-forward push。
+2. 把新的 HEAD SHA 写进 `SOURCE`（40 位）。
+3. 若上游改了 release.config 依赖的设备符号（加新机型）或 feeds：更新本仓 `configs/release.config` / `feeds.conf.default`。
+4. 若上游改了 NPU 状态页依赖的源码接口：更新本仓 `package/luci-app-airoha-npu/`（12 文件）。
+5. push builder 仓再 dispatch。**上游新提交只是「可用」，不自动进包**。
+
+## 首版验证清单（v1.6.2，待执行）
+
+- [ ] dispatch `v1.6.2`，Build an7581 + Create release 全绿
+- [ ] `SOURCE.txt` = `Built from source a7907636fd1a...`（或新钉的 SHA）
+- [ ] 解包 `ponwrt-an7581.tar.zst`，`bin/targets/airoha/an7581/` 下只有 `fiberhome_hg5585f-ct` 的镜像（无 an7583、无其余 13 机型）
+- [ ] manifest 含全部自建包：`luci-app-airoha-npu`、`xray-core`、`smartdns`、`pbr`、`nlbwmon`、`node-exporter-lua` 7 子包、`openssh-sftp-server`、WG 四件套
+- [ ] workflow 的 Verify 步骤未报 `Package missing from image`
+- [ ] ccache：第二轮同 SHA 构建 restore 命中（日志见 `Cache ccache` 的 `Cache restored`）
+- [ ] 刷机后 `cat /tmp/sysinfo/board_name` = `fiberhome,hg5585f-ct`，LuCI 有「Airoha NPU」状态页
+
+## 边界
+
+- 本次仅本地落地，**未建仓、未 push、未触发任何构建**；没有任何远端或设备被改动。
+- 旧 fork 与 v1.6.1 构建继续跑完不受影响；本仓与 v1.6.1 产物并存。
+- 建仓/推送需先解决 `git credential fill` 卡住问题（Windows 凭据管理器交互），或手动提供 PAT。
