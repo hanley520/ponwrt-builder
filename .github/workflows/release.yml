@@ -1,0 +1,297 @@
+# PonWrt 独立 builder 云构建 workflow（HG5585F-CT，an7581）
+# 本仓库只放定制件（configs / feeds / vendor NPU 包 / SOURCE / 本 workflow），不放源码。
+# 构建时 clone 源码仓 hanley520/ponwrt 到 SOURCE 指定的 SHA 到 openwrt/ 子目录，
+# 再用本仓库定制件单向覆盖（不改 fork），最后 Release 发在本 builder 仓库。
+# 用法：Actions → Run workflow 填 tag；源码升级改 SOURCE 或传 source_sha。
+
+name: Release PonWrt
+run-name: Release PonWrt ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.6.2)
+        required: true
+        type: string
+      prerelease:
+        description: Mark as prerelease
+        required: true
+        default: true
+        type: boolean
+      source_sha:
+        description: 'Source SHA in hanley520/ponwrt (blank = read SOURCE file)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ponwrt-builder-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    # ccache：GitHub 每次重建交叉工具链，gcc 时间戳变化让默认 mtime 校验全部失效
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 4G
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - an7581
+
+    steps:
+      # checkout 的是本 builder 仓库（只有定制件），不是源码
+      - uses: actions/checkout@v6
+
+      - name: Free build space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          # runner 预装的微软源近期返回 403，会让 apt update 整体 exit 100；编译 OpenWrt 不需要，删掉
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/microsoft-prod.sources \
+                     /etc/apt/sources.list.d/azure-cli.list \
+                     /etc/apt/sources.list.d/azure-cli.sources
+          sudo apt-get clean
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+
+      # 源码 SHA 只从两处取：workflow 输入优先，否则读仓库里的 SOURCE。
+      - name: Resolve source SHA
+        env:
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          sha=$(printf '%s' "$INPUT_SHA" | tr -d '[:space:]')
+          if [ -z "$sha" ]; then
+            sha=$(tr -d '[:space:]' < SOURCE)
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+            echo "Invalid source SHA: '$sha' (expected 40 hex chars)" >&2
+            exit 1
+          fi
+          sha=$(printf '%s' "$sha" | tr 'A-F' 'a-f')
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "Building from hanley520/ponwrt@$sha"
+
+      # 关键改造 1：源码拉到固定 SHA（纯上游镜像），不随 fork HEAD 滚动
+      - name: Clone source at pinned SHA
+        run: |
+          # --filter=blob:none 只取提交树，checkout 时按需拉 blob，比全量 clone 快很多
+          git clone --filter=blob:none --no-checkout https://github.com/hanley520/ponwrt.git openwrt
+          git -C openwrt checkout "$SOURCE_SHA" || {
+            git -C openwrt fetch origin "$SOURCE_SHA"
+            git -C openwrt checkout "$SOURCE_SHA"
+          }
+          echo "HEAD=$(git -C openwrt rev-parse HEAD)"
+
+      # 关键改造 2：定制件单向覆盖（不改 fork 任何文件）
+      #  - configs/release.config：定制层（包选择 + 只编 HG5585F-CT + 关三个 404 feed）
+      #  - feeds.conf.default：与上游一致，覆盖是为了不随 fork 漂移
+      #  - package/luci-app-airoha-npu：vendor 的 NPU 状态页（方案 A，feed 行已从 feeds 删除）
+      - name: Apply local overlays
+        run: |
+          mkdir -p openwrt/configs
+          cp configs/release.config openwrt/configs/release.config
+          cp feeds.conf.default openwrt/feeds.conf.default
+          cp -a package/luci-app-airoha-npu openwrt/package/luci-app-airoha-npu
+          echo "--- pinned feeds ---"
+          grep '^src-git ' openwrt/feeds.conf.default
+          echo "--- NPU package vendored ---"
+          ls openwrt/package/luci-app-airoha-npu
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: ponwrt-dl-${{ matrix.target }}-${{ hashFiles('feeds.conf.default', 'configs/*.config') }}
+          restore-keys: |
+            ponwrt-dl-${{ matrix.target }}-
+
+      # 关键改造 3（修复慢构建根因）：ccache restore 前缀绑「源码 SHA」，不是 builder 的 github.sha；
+      # key 末尾带 run_id，保证命中缓存后仍能把新对象作为增量写回（GitHub 缓存同 key 不可覆盖）。
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: openwrt/.ccache
+          key: ponwrt-ccache-${{ matrix.target }}-${{ env.SOURCE_SHA }}-${{ github.run_id }}
+          restore-keys: |
+            ponwrt-ccache-${{ matrix.target }}-${{ env.SOURCE_SHA }}-
+            ponwrt-ccache-${{ matrix.target }}-
+
+      - name: Install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Load repository signing key
+        working-directory: openwrt
+        env:
+          PONWRT_APK_PRIVATE_KEY: ${{ secrets.PONWRT_APK_PRIVATE_KEY }}
+        run: |
+          if [ -n "$PONWRT_APK_PRIVATE_KEY" ]; then
+            umask 077
+            printf '%s\n' "$PONWRT_APK_PRIVATE_KEY" > private-key.pem
+            openssl ec -in private-key.pem -pubout -out public-key.pem
+          fi
+
+      - name: Configure ${{ matrix.target }}
+        working-directory: openwrt
+        run: |
+          printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' > .config.ci
+          ./scripts/kconfig.pl + + \
+            "configs/${{ matrix.target }}.config" \
+            configs/release.config .config.ci > .config
+          make defconfig
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          make download -j"$(nproc)"
+          # 残缺/空文件不能进缓存，否则下次构建在解压阶段失败
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build ${{ matrix.target }}
+        working-directory: openwrt
+        run: |
+          CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          make -j"$(nproc)" || make -j1 V=s
+          echo "===== ccache 命中率统计 ====="
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+
+      # 防止 CONFIG_PACKAGE_xxx=y 被 defconfig 静默丢弃（NPU 包曾因 feed 目录名不一致中招）
+      - name: Verify requested packages in manifest
+        working-directory: openwrt
+        run: |
+          manifest=$(ls bin/targets/*/*/*.manifest 2>/dev/null | head -n1)
+          if [ -z "$manifest" ]; then
+            echo "ERROR: no manifest found under bin/targets" >&2
+            exit 1
+          fi
+          echo "Manifest: $manifest"
+          missing=0
+          for pkg in $(sed -n 's/^CONFIG_PACKAGE_\([A-Za-z0-9.+-]*\)=y$/\1/p' configs/release.config); do
+            if ! grep -q "^${pkg} - " "$manifest"; then
+              echo "::error title=Package missing from image::${pkg} enabled in release.config but absent from $(basename "$manifest")"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Selected packages missing from image (defconfig drop / wrong feed pin?)" >&2
+            exit 1
+          fi
+          # NPU 状态页必须真正在包里
+          grep -q '^luci-app-airoha-npu - ' "$manifest" || {
+            echo "ERROR: luci-app-airoha-npu missing from image" >&2
+            exit 1
+          }
+          echo "All requested packages verified in manifest"
+
+      # 编译失败时把 OpenWrt 的逐包日志留下来，不用再等一轮 1h 构建才看到根因
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.target }}
+          path: openwrt/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Pack ${{ matrix.target }}
+        run: |
+          mkdir release
+          tar --zstd -cf "release/ponwrt-${{ matrix.target }}.tar.zst" \
+            -C openwrt/bin/targets/airoha "${{ matrix.target }}"
+          printf 'Built from source %s\n' "$SOURCE_SHA" > release/SOURCE.txt
+          echo "=== release 内容 ==="
+          ls -lh release/
+
+      - name: Upload ${{ matrix.target }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponwrt-${{ matrix.target }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download firmware archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ponwrt-*
+          path: release
+          merge-multiple: true
+
+      - name: Normalize SOURCE.txt
+        working-directory: release
+        run: |
+          first=""
+          for f in *-SOURCE.txt; do
+            [ -f "$f" ] || continue
+            if [ -z "$first" ]; then first="$f"; fi
+            cmp -s "$f" "$first" || { echo "SOURCE mismatch between targets: $f vs $first" >&2; exit 1; }
+          done
+          if [ -n "$first" ]; then
+            cp "$first" SOURCE.txt
+            rm -f -- *-SOURCE.txt
+          fi
+          cat SOURCE.txt
+
+      - name: Create checksums
+        working-directory: release
+        run: |
+          ls -1 | grep -v '^sha256sums$' | sort | xargs sha256sum > sha256sums.new
+          mv sha256sums.new sha256sums
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          files=()
+          for f in release/*; do
+            [ -f "$f" ] && files+=("$f")
+          done
+          SOURCE_LINE=$(sed -n 's/^Built from source //p' release/SOURCE.txt | head -1)
+          NOTES=$(printf 'Source: `hanley520/ponwrt@%s`\nConfig: `configs/release.config` (HG5585F-CT only)\n' "$SOURCE_LINE")
+          args=(
+            "$RELEASE_TAG"
+            "${files[@]}"
+            --repo "$GITHUB_REPOSITORY"
+            --target "$GITHUB_SHA"
+            --title "PonWrt $RELEASE_TAG"
+            --notes "$NOTES"
+          )
+          if [ "$PRERELEASE" = true ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"
