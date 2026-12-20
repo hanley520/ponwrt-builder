@@ -1,6 +1,6 @@
-# ponwrt-builder（独立构建仓库 · 本地待推送）
+# ponwrt-builder（独立构建仓库 · 已推送待构建）
 
-> 状态：**仅本地落地，未建仓、未推送、未构建**。目录已 `git init` 并提交首个 commit（本地 `594bfe9`），无 remote。
+> 状态（2026-12-20）：**远端 `hanley520/ponwrt-builder`（Public）已建仓并推送 main，SHA `31f7712`（18 文件），本地分支 `main` 已追踪 `origin/main`；尚未 dispatch 构建**。私钥 Secret `PONWRT_APK_PRIVATE_KEY` 待配（可选，见下）。本地历史 `594bfe9`→`8ffbe03`→`31f7712`。
 > 决策依据：上级 `../`（即 `上游更新与编译/`）的编译文档、项目根 `../../00-索引.md`；评估结论见 2026-12-20 会话（fork ahead 28 / behind 0，源码树与上游仅 3 类差异）。
 
 独立构建仓库：**只放定制件，不放 OpenWrt 源码**。源码在 Actions 里从 fork `hanley520/ponwrt` 按 `SOURCE` 固定 SHA 拉到 `openwrt/` 子目录，再用本仓库文件单向覆盖。这样上游随便更新、fork 随便 Sync，**本仓库永不产生同步冲突**。
@@ -38,12 +38,18 @@
 | Release | 旧仓 | builder 仓（`github.token`） |
 | SOURCE.txt | 无 | 每机型产出，release job 校验一致后合并 |
 
-## 建仓与推送（待执行；本次未做）
+## 建仓与推送（✅ 已完成于 2026-12-20）
 
-1. 建 `hanley520/ponwrt-builder`（Public、非 fork、默认分支 `main`）。
-2. 本目录全部文件（含 `.github/` 隐藏目录）推到 `main`；`.gitattributes` 保证 LF 存储。
-3. Settings → Secrets and variables → Actions → 加 `PONWRT_APK_PRIVATE_KEY`，值 = 旧仓同名 Secret 全文（含 `-----BEGIN...END-----`）。**私钥绝不入库**。
+1. ✅ 已建 `hanley520/ponwrt-builder`（Public、非 fork、默认分支 `main`）。
+2. ✅ 18 文件（含 `.github/` 隐藏目录）已推到 `main`，SHA `31f7712`；`.gitattributes` 保证 LF 存储。
+3. ⏳ **待配（可选）**：Settings → Secrets and variables → Actions → 加 `PONWRT_APK_PRIVATE_KEY`，值 = 旧仓同名 Secret 全文（含 `-----BEGIN...END-----`）。**私钥绝不入库**。详见下方「签名 key 说明」。
 4. fork `hanley520/ponwrt` 保持纯上游镜像：升级只做 fast-forward，不再加定制 commit。
+
+### 签名 key 说明（是否需要添加后再构建）
+
+- **不配也能出包**：`release.config` 无签名配置，且 workflow 的 `Load repository signing key` 是条件步骤（`if [ -n "$PONWRT_APK_PRIVATE_KEY" ]`），Secret 为空就跳过，Build/Release 照常成功。
+- **影响范围**：配了只是让**在线 apk 仓库可验签**（`apk add` 不报 untrusted）；`sysupgrade.itb` 刷机镜像本身不依赖它。三个 builder 的 workflow 都是同一套条件逻辑，行为一致。
+- **建议**：若设备后续会 `apk add` 在线装包，就把旧 fork 的 Secret 值原样复制到 builder 仓（同名 `PONWRT_APK_PRIVATE_KEY`）；若只用固件内置包、不在线装包，可先不配、直接构建验证。
 
 出包（建仓推送后）：
 
@@ -79,6 +85,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.githu
 
 ## 边界
 
-- 本次仅本地落地，**未建仓、未 push、未触发任何构建**；没有任何远端或设备被改动。
+- 2026-12-20 已建仓并 push main；**尚未 dispatch 构建、未刷机、未改任何设备**。
 - 旧 fork 与 v1.6.1 构建继续跑完不受影响；本仓与 v1.6.1 产物并存。
-- 建仓/推送需先解决 `git credential fill` 卡住问题（Windows 凭据管理器交互），或手动提供 PAT。
+- push 用 GitHub 凭据（token 不落盘）；首次 HTTPS 隧道瞬时 502，重试即成功。
