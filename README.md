@@ -1,11 +1,11 @@
 # ponwrt-builder（独立构建仓库 · 本地待推送）
 
 > 状态：**仅本地落地，未建仓、未推送、未构建**。目录已 `git init` 并提交首个 commit（本地 `594bfe9`），无 remote。
-> 决策依据：`../README.md`、`../../上游更新与编译/` 相关文档；评估结论见 2026-12-20 会话（fork ahead 28 / behind 0，源码树与上游仅 3 类差异）。
+> 决策依据：上级 `../`（即 `上游更新与编译/`）的编译文档、项目根 `../../00-索引.md`；评估结论见 2026-12-20 会话（fork ahead 28 / behind 0，源码树与上游仅 3 类差异）。
 
 独立构建仓库：**只放定制件，不放 OpenWrt 源码**。源码在 Actions 里从 fork `hanley520/ponwrt` 按 `SOURCE` 固定 SHA 拉到 `openwrt/` 子目录，再用本仓库文件单向覆盖。这样上游随便更新、fork 随便 Sync，**本仓库永不产生同步冲突**。
 
-对照兄弟仓：`../zwrt-builder/`（双机型）、`../rtl9617c-builder/`（单机型）。本仓沿用 rtl9617c-builder 的单机型骨架。
+对照兄弟仓：`../新SoC评估与替换调研/zwrt-builder/`（双机型）、`../新SoC评估与替换调研/rtl9617c-builder/`（单机型）。本仓沿用 rtl9617c-builder 的单机型骨架。
 
 ## 为什么拆（收益）
 
