@@ -152,6 +152,12 @@ jobs:
             ponwrt-ccache-${{ matrix.target }}-${{ env.SOURCE_SHA }}-
             ponwrt-ccache-${{ matrix.target }}-
 
+      # CI 缓存的 dl/go-mod-cache 可能残缺（2026-12-25 run 51623146367）：xray 编译时报
+      # "no required module provides package ..."、"build constraints exclude all Go files"，
+      # 本地全新 GOMODCACHE 同版本同工具链可正常编译。每次清掉，让 Go 按 go.mod/go.sum 重下。
+      - name: Prune stale go module cache
+        run: rm -rf openwrt/dl/go-mod-cache
+
       - name: Install feeds
         working-directory: openwrt
         run: |
