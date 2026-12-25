@@ -1,4 +1,9 @@
-src-git packages https://github.com/immortalwrt/packages.git
+# packages 固定在 54a8cd9fc5（2026-12-20）：immortalwrt/packages 的 3a9f8b5d42
+# "rust: remove the Rust toolchain" 移除了 lang/rust，但 pon_userspace 的
+# airoha-ponctl / airoha-pon-daemons 仍 include feeds/packages/lang/rust/rust-package.mk
+# 且 PKG_BUILD_DEPENDS 依赖 rust/host → 2026-12-24/25 两次 v1.6.3-beta.1 构建均在此失败。
+# 待 pon_userspace 改用 include/rust-package.mk（build system Rust 工具链）后再解除。
+src-git packages https://github.com/immortalwrt/packages.git^54a8cd9fc5496dc330ee8c080c486e6cb498d229
 src-git luci https://github.com/immortalwrt/luci.git
 src-git routing https://github.com/openwrt/routing.git
 src-git telephony https://github.com/openwrt/telephony.git
