@@ -8,15 +8,15 @@ include $(TOPDIR)/rules.mk
 # 编出来固件里没有这个包。
 LUCI_NAME:=luci-app-airoha-npu
 
-PKG_VERSION:=1.3.1
-PKG_RELEASE:=2
+PKG_VERSION:=1.4.0
+PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 
 LUCI_TITLE:=LuCI Airoha SoC Status (NPU, CPU, Frame Engine)
-LUCI_MAINTAINER:=luanmuc <luanmuc@users.noreply.github.com>
-LUCI_URL:=https://github.com/luanmuc/luci-app-airoha-npu
+LUCI_MAINTAINER:=Enceka <enceka@yeah.net>
+LUCI_URL:=https://github.com/Enceka/luci-app-airoha-npu
 LUCI_DESCRIPTION:=Status page for Airoha EN7581 and AN7583 SoCs: NPU state and \
 	reserved memory, the Frame Engine port counters and PSE queues, the PPE \
 	flow offload table, plus CPU frequency, governor, temperature and direct \

@@ -19,7 +19,7 @@
 | 路径 | 作用 |
 |---|---|
 | `.github/workflows/release.yml` | 构建 workflow。① clone fork 到 `SOURCE` 固定 SHA 到 `openwrt/`；② 覆盖 configs/feeds/vendor NPU 包；③ apt 403 删微软源；④ ccache restore 绑源码 SHA、key 末尾 `run_id`；⑤ manifest 逐包校验（含 NPU 包）；⑥ 失败上传逐包日志；⑦ Release 发本仓 |
-| `configs/release.config` | 定制层（fork 现网基线）：WG/smartdns/xray/pbr/nlbwmon/node-exporter/sftp/npu 全包 + 只编 `fiberhome_hg5585f-ct`（关 14 个机型，含 #144 的 hg5385f-ct）+ 关三个 404 feed 源 |
+| `configs/release.config` | 定制层（fork 现网基线）：WG/smartdns/xray/iw/nlbwmon/node-exporter/sftp/npu 全包（pbr 已于 12-24 取消） + 只编 `fiberhome_hg5585f-ct`（关 14 个机型，含 #144 的 hg5385f-ct）+ 关三个 404 feed 源 |
 | `feeds.conf.default` | 与上游逐行一致的 7 条 feed；覆盖是为了不随 fork 漂移。**airoha_npu feed 行已删**，NPU 包改走 vendor |
 | `package/luci-app-airoha-npu/` | vendor 的 NPU 状态页，12 个文件（Makefile / LICENSE / README + status.js + 3 po + rpcd + init.d + uci-defaults + menu.d + acl.d），方案 A 落地 |
 | `SOURCE` | 源码 SHA：`a7907636fd1aeaca95bb87c8ad2e781eab799d9a`（fork HEAD = v1.6.1 基线，ahead 28 / behind 0）。可用 workflow 输入 `source_sha` 临时覆盖 |
@@ -78,7 +78,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.githu
 - [ ] dispatch `v1.6.2`，Build an7581 + Create release 全绿
 - [ ] `SOURCE.txt` = `Built from source a7907636fd1a...`（或新钉的 SHA）
 - [ ] 解包 `ponwrt-an7581.tar.zst`，`bin/targets/airoha/an7581/` 下只有 `fiberhome_hg5585f-ct` 的镜像（无 an7583、无其余 13 机型）
-- [ ] manifest 含全部自建包：`luci-app-airoha-npu`、`xray-core`、`smartdns`、`pbr`、`nlbwmon`、`node-exporter-lua` 7 子包、`openssh-sftp-server`、WG 四件套
+- [ ] manifest 含全部自建包：`luci-app-airoha-npu`、`xray-core`、`smartdns`、`iw`、`nlbwmon`、`node-exporter-lua` 7 子包、`openssh-sftp-server`、WG 四件套
 - [ ] workflow 的 Verify 步骤未报 `Package missing from image`
 - [ ] ccache：第二轮同 SHA 构建 restore 命中（日志见 `Cache ccache` 的 `Cache restored`）
 - [ ] 刷机后 `cat /tmp/sysinfo/board_name` = `fiberhome,hg5585f-ct`，LuCI 有「Airoha NPU」状态页
@@ -88,6 +88,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.githu
 - dispatch `v1.6.2` 全绿（run 50643966286），Release 资产在，已刷到 254；Build/Verify 清单均通过（manifest 只列基础 rootfs，设备包需解 squashfs 判）。
 - **踩坑**：从 Windows 工作区 `git add` 的 `package/luci-app-airoha-npu/root/` 三个脚本全是 `100644`（丢可执行位），固件里 rpcd 脚本 644 → rpcd 不加载 → ubus 无 `luci.airoha_npu`，NPU 状态页全空。已 `git update-index --chmod=+x` + workflow overlay 步骤加 `chmod 755` 兜底。**下次构建起生效**；设备端可先 `chmod 755 /usr/libexec/rpcd/luci.airoha_npu /etc/init.d/airoha-npu && /etc/init.d/rpcd restart` 临时修。
 - 教训：以后从 Windows 往仓库加任何 `root/` 下脚本、`/etc/init.d`、`uci-defaults`，必须确认 git 模式是 `100755`（`git ls-files -s`）。
+
+## v1.6.3-beta.1（2026-12-25，仅带 146 的 WED/NPU 实验版）
+
+- 目的：验证 Enceka `wifi/pbs05-retry-fixes` 的 **146**（`mt7916-release-split-98k-amsdu`）能否消除 `wed=Y npu=1` 下 P7/WDMA 持续丢包。SOURCE 与 release.config 设备选择都不动（单变量）。
+- 注入方式：`overlay/mt76/146-*.patch` → workflow overlay 拷到 `openwrt/package/kernel/mt76/patches/120-mt7916-release-split-98k-amsdu.patch`（走 mt76 自带 patches/ 的 quilt 自动应用，不改 Makefile；100-/110- 同机制）。
+- 同批带入的既有改动：vendor NPU 页升 Enceka 1.4.0（po 改名 `airoha-npu.po`）、release.config 加 iw/curl/openssl-util/tar/block-mount 并删 pbr、`0cea2f1`（rpcd 等脚本 755）起 workflow chmod 兜底生效。
+- 验收：刷后改回 `wed_enable=Y npu_enable=1`，同负载 3 分钟看 `devmem 0x1fb5013c` 增量（目标：由 ~62/s 降到接近 0）+ 微信视频实测。
 
 ## 边界
 
