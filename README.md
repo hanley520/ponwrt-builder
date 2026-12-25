@@ -83,8 +83,14 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.githu
 - [ ] ccache：第二轮同 SHA 构建 restore 命中（日志见 `Cache ccache` 的 `Cache restored`）
 - [ ] 刷机后 `cat /tmp/sysinfo/board_name` = `fiberhome,hg5585f-ct`，LuCI 有「Airoha NPU」状态页
 
+## v1.6.2 实测与修复（2026-12-22）
+
+- dispatch `v1.6.2` 全绿（run 50643966286），Release 资产在，已刷到 254；Build/Verify 清单均通过（manifest 只列基础 rootfs，设备包需解 squashfs 判）。
+- **踩坑**：从 Windows 工作区 `git add` 的 `package/luci-app-airoha-npu/root/` 三个脚本全是 `100644`（丢可执行位），固件里 rpcd 脚本 644 → rpcd 不加载 → ubus 无 `luci.airoha_npu`，NPU 状态页全空。已 `git update-index --chmod=+x` + workflow overlay 步骤加 `chmod 755` 兜底。**下次构建起生效**；设备端可先 `chmod 755 /usr/libexec/rpcd/luci.airoha_npu /etc/init.d/airoha-npu && /etc/init.d/rpcd restart` 临时修。
+- 教训：以后从 Windows 往仓库加任何 `root/` 下脚本、`/etc/init.d`、`uci-defaults`，必须确认 git 模式是 `100755`（`git ls-files -s`）。
+
 ## 边界
 
-- 2026-12-20 已建仓并 push main；**尚未 dispatch 构建、未刷机、未改任何设备**。
+- 2026-12-20 已建仓并 push main；2026-12-22 已 dispatch v1.6.2 并刷机验证（NPU 脚本权限问题见上节，已本地提交待下次构建）。
 - 旧 fork 与 v1.6.1 构建继续跑完不受影响；本仓与 v1.6.1 产物并存。
 - push 用 GitHub 凭据（token 不落盘）；首次 HTTPS 隧道瞬时 502，重试即成功。

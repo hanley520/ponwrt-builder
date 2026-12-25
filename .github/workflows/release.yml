@@ -115,6 +115,11 @@ jobs:
           cp configs/release.config openwrt/configs/release.config
           cp feeds.conf.default openwrt/feeds.conf.default
           cp -a package/luci-app-airoha-npu openwrt/package/luci-app-airoha-npu
+          # Windows 工作区拷贝/git 检出可能丢可执行位：rpcd 只加载 0755 的脚本，
+          # 否则 ubus 无 luci.airoha_npu、页面全空；init.d/uci-defaults 同理。
+          chmod 755 openwrt/package/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu \
+            openwrt/package/luci-app-airoha-npu/root/etc/init.d/airoha-npu \
+            openwrt/package/luci-app-airoha-npu/root/etc/uci-defaults/90-airoha-npu
           echo "--- pinned feeds ---"
           grep '^src-git ' openwrt/feeds.conf.default
           echo "--- NPU package vendored ---"
