@@ -114,6 +114,9 @@ jobs:
           mkdir -p openwrt/configs
           cp configs/release.config openwrt/configs/release.config
           cp feeds.conf.default openwrt/feeds.conf.default
+          # 上游基础树自带 package/luci-app-airoha-npu（1.3.1），目录已存在时 cp -a SRC DEST
+          # 会拷成 DEST/luci-app-airoha-npu 嵌套目录、旧包仍生效；必须先删再拷。
+          rm -rf openwrt/package/luci-app-airoha-npu
           cp -a package/luci-app-airoha-npu openwrt/package/luci-app-airoha-npu
           # Windows 工作区拷贝/git 检出可能丢可执行位：rpcd 只加载 0755 的脚本，
           # 否则 ubus 无 luci.airoha_npu、页面全空；init.d/uci-defaults 同理。
