@@ -123,12 +123,15 @@ jobs:
           chmod 755 openwrt/package/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu \
             openwrt/package/luci-app-airoha-npu/root/etc/init.d/airoha-npu \
             openwrt/package/luci-app-airoha-npu/root/etc/uci-defaults/90-airoha-npu
-          # 仅带 146：98K NPU 收包 eth 子帧单独交付（Enceka wifi/pbs05-retry-fixes）。
+          # 146 + 147（Enceka wifi/pbs05-retry-fixes）：
+          # 120 收包 eth 子帧单独交付；121 副 PHY 停时保留 98K RX 转译。
           # 放进 mt76 包自带的 patches/（现有 100-/110- 同机制，quilt 自动应用），
-          # 不改 mt76 Makefile；编号 120- 排在 110- 之后。
+          # 不改 mt76 Makefile；编号 120/121 排在 110- 之后。
           mkdir -p openwrt/package/kernel/mt76/patches
           cp overlay/mt76/146-mt7916-release-split-98k-amsdu.patch \
             openwrt/package/kernel/mt76/patches/120-mt7916-release-split-98k-amsdu.patch
+          cp overlay/mt76/147-mt7916-keep-rx-translation-on-secondary-stop.patch \
+            openwrt/package/kernel/mt76/patches/121-mt7916-keep-rx-translation-on-secondary-stop.patch
           echo "--- pinned feeds ---"
           grep '^src-git ' openwrt/feeds.conf.default
           echo "--- NPU package vendored ---"
