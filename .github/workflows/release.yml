@@ -132,6 +132,14 @@ jobs:
             openwrt/package/kernel/mt76/patches/120-mt7916-release-split-98k-amsdu.patch
           cp overlay/mt76/147-mt7916-keep-rx-translation-on-secondary-stop.patch \
             openwrt/package/kernel/mt76/patches/121-mt7916-keep-rx-translation-on-secondary-stop.patch
+          # fw4 模板：只把 TCP 加入硬件 flow offload，UDP 留在 CPU。
+          # 根因：v1.6.2 起 #140 开启 MT7916 WED/NPU 后，UDP 流的 PPE 硬件卸载会让
+          # 微信语音等低速率小包 UDP 抖动/无语音（2.4G/5G 均现，关闭硬件卸载即正常）。
+          # 用 files/ 覆盖整个模板；上游若改模板需同步重新生成此文件。
+          mkdir -p openwrt/files
+          cp -a overlay/files/. openwrt/files/
+          echo "--- fw4 template flow offload ---"
+          grep -n 'flow offload @' openwrt/files/usr/share/firewall4/templates/ruleset.uc
           echo "--- pinned feeds ---"
           grep '^src-git ' openwrt/feeds.conf.default
           echo "--- NPU package vendored ---"
